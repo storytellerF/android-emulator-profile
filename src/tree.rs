@@ -25,25 +25,57 @@ impl Tree {
         self.0.try_wait()
     }
 
-    fn signal(&self, signal: i32) -> io::Result<()> {
-        // SAFETY: process_group(0) gave this child its own group with this ID.
-        if unsafe { libc::killpg(self.0.id() as i32, signal) } != 0 {
-            let error = io::Error::last_os_error();
-            if error.raw_os_error() != Some(libc::ESRCH) {
-                return Err(error);
+    // Return false only once the process group no longer exists.
+    fn signal(&mut self, signal: i32) -> io::Result<bool> {
+        let pgid = self.0.id() as i32;
+        let send = |sig| {
+            // SAFETY: process_group(0) gave this child its own group with this ID.
+            if unsafe { libc::killpg(pgid, sig) } == 0 {
+                Ok(())
+            } else {
+                Err(io::Error::last_os_error())
             }
+        };
+        match send(signal) {
+            Ok(()) => Ok(true),
+            Err(e) if e.raw_os_error() == Some(libc::ESRCH) => Ok(false),
+            #[cfg(target_os = "macos")]
+            Err(e)
+                if e.raw_os_error() == Some(libc::EPERM)
+                    && self.leader()?.is_some()
+                    && group_disappeared(send, GRACE) =>
+            {
+                Ok(false)
+            }
+            Err(e) => Err(e),
         }
-        Ok(())
     }
 
     pub fn stop(&mut self) -> io::Result<()> {
-        self.signal(libc::SIGTERM)?;
-        let start = Instant::now();
-        while self.0.try_wait()?.is_none() && start.elapsed() < GRACE {
-            thread::sleep(POLL);
+        if self.signal(libc::SIGTERM)? {
+            let start = Instant::now();
+            while self.0.try_wait()?.is_none() && start.elapsed() < GRACE {
+                thread::sleep(POLL);
+            }
+            self.signal(libc::SIGKILL)?;
         }
-        self.signal(libc::SIGKILL)?;
         until_stopped(|| self.0.try_wait())
+    }
+}
+
+// Darwin can return EPERM while the last worker is a zombie awaiting reaping.
+// Probe without sending another signal. Only ESRCH confirms safe guard removal.
+#[cfg(all(unix, any(target_os = "macos", test)))]
+fn group_disappeared(mut send: impl FnMut(i32) -> io::Result<()>, grace: Duration) -> bool {
+    let start = Instant::now();
+    loop {
+        match send(0) {
+            Err(e) if e.raw_os_error() == Some(libc::ESRCH) => return true,
+            Err(e) if e.raw_os_error() == Some(libc::EPERM) && start.elapsed() < grace => {
+                thread::sleep(POLL);
+            }
+            _ => return false,
+        }
     }
 }
 
@@ -107,6 +139,31 @@ impl Tree {
                 return Ok(status.code().unwrap_or(1));
             }
             thread::sleep(POLL);
+        }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exiting_group_requires_confirmation_without_signalling_workers_again() {
+        let mut errors = [libc::EPERM, libc::ESRCH].into_iter();
+        let probe = |sig| {
+            assert_eq!(sig, 0);
+            Err(io::Error::from_raw_os_error(errors.next().unwrap()))
+        };
+        assert!(group_disappeared(probe, GRACE));
+        assert!(errors.next().is_none());
+    }
+
+    #[test]
+    fn live_or_unverifiable_group_does_not_authorize_guard_removal() {
+        assert!(!group_disappeared(|_| Ok(()), Duration::ZERO));
+        for code in [libc::EPERM, libc::EINVAL] {
+            let probe = |_| Err(io::Error::from_raw_os_error(code));
+            assert!(!group_disappeared(probe, Duration::ZERO));
         }
     }
 }

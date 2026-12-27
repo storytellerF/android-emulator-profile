@@ -176,7 +176,8 @@ pub fn command(path: &Path, args: &[String]) -> Result<Command> {
             use std::io::Read;
             let mut magic = [0; 2];
             if fs::File::open(path)?.read_exact(&mut magic).is_ok() && magic == *b"#!" {
-                let mut cmd = Command::new("bash");
+                // A bare bash.exe can resolve to the WSL launcher before Git's PATH entry.
+                let mut cmd = Command::new(native_path("/usr/bin/bash.exe")?);
                 cmd.args(["-c", r#"exec "$@""#, "android-tool"])
                     .arg(path)
                     .args(args);
@@ -390,10 +391,10 @@ exit 17
             use std::os::unix::fs::PermissionsExt;
             fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
         }
-        let status = command(&path, &["space $value".into(), "".into()])
-            .unwrap()
-            .status()
-            .unwrap();
+        let mut cmd = command(&path, &["space $value".into(), "".into()]).unwrap();
+        #[cfg(windows)]
+        assert!(Path::new(cmd.get_program()).is_absolute());
+        let status = cmd.status().unwrap();
         assert_eq!(status.code(), Some(17));
     }
 }

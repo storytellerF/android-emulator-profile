@@ -6,8 +6,12 @@ updates:
       interval: weekly
       day: monday
     groups:
-      cargo-minor-and-patch:
-        update-types: [minor, patch]
+      cargo:
+        applies-to: version-updates
+        patterns: ["*"]
+      cargo-security:
+        applies-to: security-updates
+        patterns: ["*"]
 
   - package-ecosystem: github-actions
     directory: "/"
@@ -15,5 +19,9 @@ updates:
       interval: weekly
       day: monday
     groups:
-      actions-minor-and-patch:
-        update-types: [minor, patch]
+      github-actions:
+        applies-to: version-updates
+        patterns: ["*"]
+      github-actions-security:
+        applies-to: security-updates
+        patterns: ["*"]
