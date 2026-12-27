@@ -24,7 +24,7 @@ jobs:
       contents: write
     steps:
       - name: Download only this release run's artifacts
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true

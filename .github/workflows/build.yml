@@ -38,7 +38,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           # Pin the caller's commit, including the tagged commit on release.
           ref: ${{ github.sha }}
@@ -79,7 +79,7 @@ jobs:
           $digest = (Get-FileHash "dist/$asset" -Algorithm SHA256).Hash.ToLowerInvariant()
           # The release verifier runs on Linux, including for Windows assets.
           "$digest  $asset`n" | Set-Content "dist/$asset.sha256" -Encoding ascii -NoNewline
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         if: inputs.build-artifacts
         with:
           name: ${{ env.TOOL }}-${{ matrix.platform }}
